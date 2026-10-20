@@ -4,6 +4,7 @@ use {
         cli::{DefaultArgs, hash_validator, port_range_validator, port_validator},
         commands::{FromClapArgMatches, Result, bam, jito_args},
     },
+    agave_votor::common::DELTA_TIMEOUT,
     clap::{App, Arg, ArgMatches, values_t},
     solana_clap_utils::{
         hidden_unless_forced,
@@ -16,6 +17,7 @@ use {
     },
     solana_core::validator::{BlockProductionMethod, BlockVerificationMethod},
     solana_keypair::Keypair,
+    solana_leader_schedule::NUM_CONSECUTIVE_LEADER_SLOTS,
     solana_ledger::{blockstore_options::BlockstoreOptions, use_snapshot_archives_at_startup},
     solana_net_utils::SocketAddrSpace,
     solana_pubkey::Pubkey,
@@ -129,6 +131,13 @@ impl FromClapArgMatches for RunArgs {
             },
         })
     }
+}
+
+/// Upper bound for `--slot-extension-ms`: the last block of a leader window
+/// lands `NUM_CONSECUTIVE_LEADER_SLOTS * extension` late, which must not exceed
+/// `DELTA_TIMEOUT`.
+fn max_slot_extension_ms() -> usize {
+    DELTA_TIMEOUT.as_millis() as usize / NUM_CONSECUTIVE_LEADER_SLOTS.get()
 }
 
 pub fn add_args<'a>(app: App<'a, 'a>, default_args: &'a DefaultArgs) -> App<'a, 'a> {
@@ -749,6 +758,24 @@ pub fn add_args<'a>(app: App<'a, 'a>, default_args: &'a DefaultArgs) -> App<'a, 
             .validator(is_parsable::<usize>)
             .value_name("BYTES")
             .help("Maximum number of bytes written to the program log before truncation"),
+    )
+    .arg(
+        Arg::with_name("slot_extension_ms")
+            .long("slot-extension-ms")
+            .value_name("MILLISECONDS")
+            .takes_value(true)
+            .validator(|s| is_within_range(s, 0..=max_slot_extension_ms()))
+            .default_value("0")
+            .help({
+                static HELP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+                HELP.get_or_init(|| {
+                    format!(
+                        "Extend each of our Alpenglow leader slots by this many milliseconds. \
+                         Must be <= {}ms.",
+                        max_slot_extension_ms()
+                    )
+                })
+            }),
     )
     .arg(
         Arg::with_name("no_delay_leader_block_for_pending_fork")
